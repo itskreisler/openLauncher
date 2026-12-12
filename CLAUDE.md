@@ -33,6 +33,7 @@ Uses pragmatic SemVer (`1.X.0` for feature batches, `1.X.Y` for fixes/packaging,
 3. Run `:app:testDebugUnitTest :app:bundleRelease` with JDK 25 before `clean` wipes `app/build/`.
 4. Commit as `Bump version to <versionName> (versionCode <code>)`.
 5. Push `main`, then `git tag v<versionName> && git push origin v<versionName>`.
+6. Release notes come from `scripts/release-notes.sh <tag>`: the `## [<versionName>]` CHANGELOG section plus a Contributors list (maintainer included) built from the PRs merged since the previous tag. Fix a published release with `just release-notes-publish v<versionName>`.
 
 ## Database & Permissions Notes
 

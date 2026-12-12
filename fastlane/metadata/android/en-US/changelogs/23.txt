@@ -1,0 +1,7 @@
+• Home folders with 2×2 previews and a Niagara-style home widget carousel
+• Light theme for menus and Settings, plus a theme picker (System / Dark / Light)
+• Dark Home text and icons on light wallpapers
+• Spanish translation and in-app language picker
+• To-dos: pick date and time explicitly (no more date guessing from text)
+• Option to hide favorite app names
+• Rename apps from the long-press menu

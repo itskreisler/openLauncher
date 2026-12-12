@@ -68,6 +68,7 @@ import io.github.bonfiglioalessio.openlauncher.ui.theme.HomeTextColorDim
 import io.github.bonfiglioalessio.openlauncher.ui.theme.LocalOverlayText
 import io.github.bonfiglioalessio.openlauncher.ui.theme.WallpaperTextShadow
 import io.github.bonfiglioalessio.openlauncher.util.AppIconCache
+import io.github.bonfiglioalessio.openlauncher.util.AppIconOverride
 import io.github.bonfiglioalessio.openlauncher.util.BUILTIN_OUTLINE_ICON_PACK
 import kotlin.math.abs
 
@@ -79,7 +80,7 @@ val LocalIconPackKey = compositionLocalOf<String?> { null }
  */
 val LocalInvertOutlineIcons = compositionLocalOf { false }
 
-private val InvertRgbColorFilter = ColorFilter.colorMatrix(
+internal val InvertRgbColorFilter = ColorFilter.colorMatrix(
     ColorMatrix(
         floatArrayOf(
             -1f, 0f, 0f, 0f, 255f,
@@ -115,11 +116,14 @@ fun AppIcon(
     val launcherApps = remember(context) {
         context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
     }
-    var iconBitmap by remember(app.appKey, sizePx, iconPackKey) {
-        mutableStateOf(AppIconCache.getIfCached(app.packageName, app.userSerialNumber, sizePx))
+    val iconOverride = remember(app.iconOverrideId) { AppIconOverride.parse(app.iconOverrideId) }
+    var iconBitmap by remember(app.appKey, sizePx, iconPackKey, app.iconOverrideId) {
+        mutableStateOf(
+            AppIconCache.getIfCached(app.packageName, app.userSerialNumber, sizePx, iconOverride?.id),
+        )
     }
     if (iconBitmap == null) {
-        LaunchedEffect(app.appKey, sizePx, iconPackKey) {
+        LaunchedEffect(app.appKey, sizePx, iconPackKey, app.iconOverrideId) {
             iconBitmap = AppIconCache.loadIcon(
                 launcherApps = launcherApps,
                 packageName = app.packageName,
@@ -129,7 +133,9 @@ fun AppIcon(
                 sizePx = sizePx,
                 densityDpi = densityDpi,
                 packageManager = context.packageManager,
-                appLabel = app.appLabel,
+                // The system name keeps the outline glyph stable when the user renames the app.
+                appLabel = app.systemLabel,
+                iconOverrideId = iconOverride?.id,
             )
         }
     }
@@ -144,7 +150,11 @@ fun AppIcon(
                 bitmap = bmp,
                 contentDescription = null,
                 modifier = Modifier.size(size),
-                colorFilter = if (iconPackKey == BUILTIN_OUTLINE_ICON_PACK && LocalInvertOutlineIcons.current) {
+                // Only white outline strokes are inverted; a picked colored icon stays as it is.
+                colorFilter = if (
+                    LocalInvertOutlineIcons.current &&
+                    (iconOverride?.isMonochromeOutline ?: (iconPackKey == BUILTIN_OUTLINE_ICON_PACK))
+                ) {
                     InvertRgbColorFilter
                 } else {
                     null

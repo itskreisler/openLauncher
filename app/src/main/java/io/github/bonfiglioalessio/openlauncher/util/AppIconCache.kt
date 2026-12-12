@@ -57,11 +57,57 @@ object AppIconCache {
     fun activeIconPackPackage(): String? =
         if (builtInOutlineEnabled) BUILTIN_OUTLINE_ICON_PACK else activeIconPack?.packageName
 
-    private fun key(packageName: String, userSerialNumber: Long, sizePx: Int): String =
-        "$packageName|$userSerialNumber|$sizePx"
+    /** A picked icon gets its own entry, so switching back to the default needs no eviction. */
+    private fun key(packageName: String, userSerialNumber: Long, sizePx: Int, iconOverrideId: String? = null): String =
+        if (iconOverrideId == null) {
+            "$packageName|$userSerialNumber|$sizePx"
+        } else {
+            "$packageName|$userSerialNumber|$sizePx|$iconOverrideId"
+        }
 
-    fun getIfCached(packageName: String, userSerialNumber: Long, sizePx: Int): ImageBitmap? =
-        cache[key(packageName, userSerialNumber, sizePx)]
+    fun getIfCached(
+        packageName: String,
+        userSerialNumber: Long,
+        sizePx: Int,
+        iconOverrideId: String? = null,
+    ): ImageBitmap? = cache[key(packageName, userSerialNumber, sizePx, iconOverrideId)]
+
+    /**
+     * Renders the icon the user picked. Returns null when it cannot be drawn (pack uninstalled,
+     * drawable renamed), so the caller falls back to the default icon.
+     */
+    private fun renderOverride(
+        override: AppIconOverride,
+        launcherApps: LauncherApps,
+        packageName: String,
+        activityClassName: String?,
+        userHandle: UserHandle,
+        sizePx: Int,
+        densityDpi: Int,
+        packageManager: PackageManager?,
+    ): ImageBitmap? = runCatching {
+        when (override) {
+            is AppIconOverride.Outline ->
+                renderOutlineGlyphBitmap(override.glyph, sizePx).asImageBitmap()
+            is AppIconOverride.Pack -> {
+                val pm = packageManager ?: return@runCatching null
+                IconPackManager.loadPackDrawable(pm, override.packPackage, override.drawableName, densityDpi)
+                    ?.toBitmap(width = sizePx, height = sizePx)
+                    ?.asImageBitmap()
+            }
+            AppIconOverride.Original -> {
+                val activities = launcherApps.getActivityList(packageName, userHandle)
+                val target = activities.firstOrNull {
+                    activityClassName == null || it.componentName.className == activityClassName
+                } ?: activities.firstOrNull() ?: return@runCatching null
+                // With an icon pack AppIcon overlays its own profile badge.
+                val usesPackBadge = builtInOutlineEnabled || activeIconPack != null
+                (if (usesPackBadge) target.getIcon(densityDpi) else target.getBadgedIcon(densityDpi))
+                    .toBitmap(width = sizePx, height = sizePx)
+                    .asImageBitmap()
+            }
+        }
+    }.getOrNull()
 
     private fun loadFromIconPack(
         packageName: String,
@@ -87,7 +133,31 @@ object AppIconCache {
         densityDpi: Int,
         packageManager: PackageManager? = null,
         appLabel: String? = null,
+        iconOverrideId: String? = null,
     ): ImageBitmap? {
+        val override = AppIconOverride.parse(iconOverrideId)
+        if (override != null) {
+            val overrideKey = key(packageName, userSerialNumber, sizePx, override.id)
+            cache[overrideKey]?.let { return it }
+            val startGen = packGeneration
+            val rendered = withContext(Dispatchers.IO) {
+                renderOverride(
+                    override = override,
+                    launcherApps = launcherApps,
+                    packageName = packageName,
+                    activityClassName = activityClassName,
+                    userHandle = userHandle,
+                    sizePx = sizePx,
+                    densityDpi = densityDpi,
+                    packageManager = packageManager,
+                )
+            }
+            if (rendered != null) {
+                if (packGeneration == startGen) cache.put(overrideKey, rendered)
+                return rendered
+            }
+        }
+
         val cacheKey = key(packageName, userSerialNumber, sizePx)
         cache[cacheKey]?.let { return it }
 
@@ -147,8 +217,9 @@ object AppIconCache {
         if (apps.isEmpty() || sizePx <= 0) return@withContext
         val startGen = packGeneration
         val useOutline = builtInOutlineEnabled
+        // Apps with a picked icon are drawn on demand by AppIcon.
         val uncachedByUser = apps
-            .filter { getIfCached(it.packageName, it.userSerialNumber, sizePx) == null }
+            .filter { it.iconOverrideId == null && getIfCached(it.packageName, it.userSerialNumber, sizePx) == null }
             .groupBy { it.userHandle }
 
         for ((userHandle, userApps) in uncachedByUser) {
@@ -163,11 +234,11 @@ object AppIconCache {
                 if (cache[cacheKey] != null) continue
 
                 if (useOutline) {
-                    val directGlyph = resolveOutlineGlyph(app.packageName, app.appLabel)
+                    val directGlyph = resolveOutlineGlyph(app.packageName, app.systemLabel)
                     if (directGlyph != null) {
                         val rendered = renderBuiltInOutlineIcon(
                             packageName = app.packageName,
-                            appLabel = app.appLabel,
+                            appLabel = app.systemLabel,
                             fallbackDrawableProvider = { null },
                             sizePx = sizePx,
                         )
@@ -214,7 +285,7 @@ object AppIconCache {
                     val bitmap = if (useOutline) {
                         renderBuiltInOutlineIcon(
                             packageName = app.packageName,
-                            appLabel = app.appLabel,
+                            appLabel = app.systemLabel,
                             fallbackDrawableProvider = { target.getIcon(densityDpi) },
                             sizePx = sizePx,
                         )

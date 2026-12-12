@@ -63,6 +63,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.bonfiglioalessio.openlauncher.LocalWidgetActionController
 import io.github.bonfiglioalessio.openlauncher.MainActivity
 import io.github.bonfiglioalessio.openlauncher.R
+import io.github.bonfiglioalessio.openlauncher.data.model.applyCustomAppIcons
+import io.github.bonfiglioalessio.openlauncher.data.model.applyCustomAppLabels
+import io.github.bonfiglioalessio.openlauncher.data.backup.BackupReadResult
+import io.github.bonfiglioalessio.openlauncher.data.backup.LauncherBackup
+import io.github.bonfiglioalessio.openlauncher.data.backup.LauncherBackupRepository
 import io.github.bonfiglioalessio.openlauncher.data.db.FavoriteDao
 import io.github.bonfiglioalessio.openlauncher.data.db.FolderDao
 import io.github.bonfiglioalessio.openlauncher.data.model.AppInfo
@@ -105,6 +110,7 @@ import io.github.bonfiglioalessio.openlauncher.util.showToast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
 import io.github.bonfiglioalessio.openlauncher.ui.theme.LocalHomeDarkText
@@ -120,6 +126,7 @@ fun SettingsScreen(
     homeFolderRepository: HomeFolderRepository,
     appRepository: AppRepository,
     widgetHostManager: HomeWidgetHostManager,
+    backupRepository: LauncherBackupRepository,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -135,7 +142,13 @@ fun SettingsScreen(
     val folderAppsByFolderId = remember(folderAppsList) {
         folderAppsList.groupBy { it.folderId }
     }
-    val appList by appRepository.appList.collectAsState()
+    val rawAppList by appRepository.appList.collectAsState()
+    val customAppLabels by prefsRepository.customAppLabels.collectAsState(initial = emptyMap())
+    val customAppIcons by prefsRepository.customAppIcons.collectAsState(initial = emptyMap())
+    // Same names and icons as on Home, so pickers and the hidden-apps list match.
+    val appList = remember(rawAppList, customAppLabels, customAppIcons) {
+        applyCustomAppIcons(applyCustomAppLabels(rawAppList, customAppLabels), customAppIcons)
+    }
     val hiddenAppKeys by prefsRepository.hiddenAppKeys.collectAsState(initial = emptySet())
     // Only keys that still resolve to an installed app (uninstalled ones stay dormant in prefs).
     val hiddenApps = remember(appList, hiddenAppKeys) {
@@ -296,6 +309,39 @@ fun SettingsScreen(
                     showClockFontDialog = false
                 }.onFailure { err ->
                     context.showToast(err.message ?: context.getString(R.string.clock_font_invalid))
+                }
+            }
+        }
+    }
+
+    var showExportBackup by remember { mutableStateOf(false) }
+    var exportIncludeTodos by remember { mutableStateOf(false) }
+    var pendingRestore by remember { mutableStateOf<LauncherBackup?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val saved = backupRepository.export(uri, includeTodos = exportIncludeTodos)
+                context.showToast(
+                    context.getString(if (saved) R.string.backup_export_done else R.string.backup_export_failed),
+                )
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                when (val result = backupRepository.read(uri)) {
+                    is BackupReadResult.Valid -> pendingRestore = result.backup
+                    BackupReadResult.NotABackup ->
+                        context.showToast(context.getString(R.string.backup_import_invalid))
+                    BackupReadResult.NewerVersion ->
+                        context.showToast(context.getString(R.string.backup_import_newer))
+                    BackupReadResult.ReadFailed ->
+                        context.showToast(context.getString(R.string.backup_import_read_failed))
                 }
             }
         }
@@ -669,6 +715,24 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            SectionHeader(stringResource(R.string.settings_section_backup))
+            SettingsAction(
+                title = stringResource(R.string.settings_backup_export),
+                subtitle = stringResource(R.string.settings_backup_export_desc),
+                onClick = { showExportBackup = true },
+            )
+            SettingsAction(
+                title = stringResource(R.string.settings_backup_import),
+                subtitle = stringResource(R.string.settings_backup_import_desc),
+                // Some file managers label .json files as plain text or binary.
+                onClick = {
+                    importLauncher.launch(
+                        arrayOf("application/json", "text/plain", "application/octet-stream"),
+                    )
+                },
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
             SectionHeader(stringResource(R.string.settings_section_system))
@@ -1281,6 +1345,48 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showExportBackup) {
+        ExportBackupDialog(
+            includeTodos = exportIncludeTodos,
+            onIncludeTodosChange = { exportIncludeTodos = it },
+            onConfirm = {
+                showExportBackup = false
+                exportLauncher.launch("openlauncher-backup-${LocalDate.now()}.json")
+            },
+            onDismiss = { showExportBackup = false },
+        )
+    }
+
+    pendingRestore?.let { backup ->
+        val folderFallbackName = stringResource(R.string.folder_default_name)
+        RestoreBackupDialog(
+            replacesTodos = backup.todos != null,
+            onConfirm = {
+                pendingRestore = null
+                scope.launch {
+                    val plan = runCatching { backupRepository.restore(backup, folderFallbackName) }
+                        .getOrElse {
+                            context.showToast(context.getString(R.string.backup_restore_failed))
+                            return@launch
+                        }
+                    context.showToast(
+                        if (plan.skippedApps > 0) {
+                            context.resources.getQuantityString(
+                                R.plurals.backup_restore_done_skipped,
+                                plan.skippedApps,
+                                plan.skippedApps,
+                            )
+                        } else {
+                            context.getString(R.string.backup_restore_done)
+                        },
+                    )
+                    plan.language?.let(applyLanguage)
+                }
+            },
+            onDismiss = { pendingRestore = null },
+        )
     }
 
     if (showAccessibilityDisclosure) {

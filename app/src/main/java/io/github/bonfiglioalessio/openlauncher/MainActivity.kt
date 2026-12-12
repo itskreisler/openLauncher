@@ -21,6 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import io.github.bonfiglioalessio.openlauncher.data.backup.LauncherBackupRepository
 import io.github.bonfiglioalessio.openlauncher.data.db.FavoriteDao
 import io.github.bonfiglioalessio.openlauncher.data.db.FolderDao
 import io.github.bonfiglioalessio.openlauncher.data.model.StoredHomeWidget
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var folderDao: FolderDao
     @Inject lateinit var homeFolderRepository: HomeFolderRepository
     @Inject lateinit var widgetHostManager: HomeWidgetHostManager
+    @Inject lateinit var backupRepository: LauncherBackupRepository
 
     companion object {
         const val EXTRA_OPEN_SETTINGS = "open_settings"
@@ -183,6 +185,7 @@ class MainActivity : ComponentActivity() {
                                 homeFolderRepository = homeFolderRepository,
                                 appRepository = appRepository,
                                 widgetHostManager = widgetHostManager,
+                                backupRepository = backupRepository,
                                 onBack = { navController.popBackStack() },
                             )
                         }

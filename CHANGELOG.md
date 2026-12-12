@@ -8,9 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Change App Icons**: Long-press any app and pick **Change icon** to give it its own icon: one of the built-in Outline glyphs, any icon from the active icon pack (searchable, with the pack's own match first), or the app's original icon. **Default** goes back to following the icon pack. Private Space apps keep their default icon, since nothing about them is stored.
+- **Backup & Restore**: `Settings → Backup` exports the launcher setup to a versioned JSON file and imports it back (#12), through Android's file picker: no storage permission, still no internet access. The file holds settings, theme and language, hidden apps, app names and icons, quick chips, gesture bindings, favorites and folders, plus the to-do list when **Include to-dos** is checked. App references store the profile as `personal`/`work` instead of the per-install user serial, so a restore on a new phone maps them to its own profiles. Import validates the file first (format, version, value ranges and ids), asks before replacing the current setup, skips apps that aren't installed and reports how many. Widgets, the imported clock font file, search history, notifications and Private Space apps are never exported.
+
+---
+
 ## [1.3.0] - 2026-12-11
 
 ### Added
+- **Rename Apps**: Long-press an app and pick **Rename** to give it a different name (#7), handy when two apps share the same label and icon. The new name is used in the A–Z list, favorites, folders, search and Settings, the app stays searchable by its original name, and **Use original name** restores it. Names are stored per app and profile (`custom_app_labels` in DataStore); Private Space apps cannot be renamed since their data is never persisted.
 - **Theme Picker**: New `Settings → Appearance → Theme` option (**System default** / **Dark** / **Light**, EN/IT/ES) persisted in DataStore (`theme_mode`), overriding the system light/dark mode for Settings, menus and sheets.
 - **Dark Home Text on Light Wallpapers**: Home clock, date, favorites, folders, widget-carousel indicator, alphabet rail, A–Z app list and the built-in Outline icons switch to dark ink with a soft light halo when the wallpaper supports dark text (`WallpaperColors.HINT_SUPPORTS_DARK_TEXT` on Android 12+, primary-color luminance on 8.1–11; live-updated on wallpaper change), with dark status/navigation bar icons. Stays white when the user's wallpaper dim is ≥ 30% and on Android 8.0; dark-glass cards and the Search, Timeline, Notification Hub and Recent installs overlays keep white text (Search uses a stronger scrim over light wallpapers).
 - **Spanish Localization & In-App Language Picker**: Complete Spanish (`values-es`) translation and a Settings language picker that lists translated languages by autonym, wraps the app context with the saved locale, and needs no Kotlin change to add a language: a new `values-<tag>` folder appears in the picker once it sets `bool/language_supported` to `true`. `es` is registered in `androidResources.localeFilters` so Gradle keeps it in release APKs. Picking a language closes the sheet and starts a fresh activity instead of `recreate()`: MIUI's local relaunch throws `ClassCastException: BinderProxy cannot be cast to ClientTransaction`, leaves the window without focus and retries until Android reports an ANR.
@@ -134,7 +142,6 @@ Initial public **OpenLauncher** release (forked and extensively redesigned from 
 - Standalone application ID `io.github.bonfiglioalessio.openlauncher` (`OpenLauncherApp`, Room DB v6 `OpenLauncherDatabase`, DataStore `openlauncher_prefs`).
 - ~1.8 MB R8-minified release APK, zero `Drawable`/`Bitmap` retention in `AppInfo`/`AppRepository`, 3 MB byte-bounded `AppIconCache` with single-IPC pre-warming, zero full-screen offscreen FBOs, and 70 JVM unit tests across 18 suites.
 
-[1.3.0]: https://github.com/bonfiglioalessio/openLauncher/compare/v1.2.0...v1.3.0
 [1.1.0]: https://github.com/bonfiglioalessio/openLauncher/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/bonfiglioalessio/openLauncher/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/bonfiglioalessio/openLauncher/compare/v1.0.0...v1.0.1

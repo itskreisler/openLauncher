@@ -36,6 +36,10 @@ import io.github.bonfiglioalessio.openlauncher.data.repository.AppRepository
 import io.github.bonfiglioalessio.openlauncher.data.repository.HomeFolderRepository
 import io.github.bonfiglioalessio.openlauncher.data.repository.HomePrefs
 import io.github.bonfiglioalessio.openlauncher.data.repository.PrefsRepository
+import io.github.bonfiglioalessio.openlauncher.data.model.applyCustomAppIcons
+import io.github.bonfiglioalessio.openlauncher.data.model.applyCustomAppLabels
+import io.github.bonfiglioalessio.openlauncher.util.AppIconOverride
+import io.github.bonfiglioalessio.openlauncher.data.model.sanitizeCustomAppLabel
 import io.github.bonfiglioalessio.openlauncher.data.widget.HomeWidgetHostManager
 import io.github.bonfiglioalessio.openlauncher.data.widget.WidgetProviderItem
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -149,8 +153,33 @@ class HomeViewModel internal constructor(
     val hiddenAppKeys: StateFlow<Set<String>> = prefsRepository.hiddenAppKeys
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
-    val appIndex: StateFlow<AppIndex> = combine(
+    /** Names the user gave apps (`appKey -> label`). */
+    val customAppLabels: StateFlow<Map<String, String>> = prefsRepository.customAppLabels
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** Icons the user picked (`appKey -> AppIconOverride.id`). */
+    val customAppIcons: StateFlow<Map<String, String>> = prefsRepository.customAppIcons
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /**
+     * Installed apps under the names and icons the user picked. Everything shown on Home (A–Z,
+     * favorites, folders, search, quick chips) reads this instead of [AppRepository.appList].
+     */
+    private val labeledApps: StateFlow<List<AppInfo>> = combine(
         appRepository.appList,
+        customAppLabels,
+        customAppIcons,
+    ) { apps, labels, icons -> applyCustomAppIcons(applyCustomAppLabels(apps, labels), icons) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Synchronous view of [labeledApps], always in step with the repository. */
+    private fun currentApps(): List<AppInfo> = applyCustomAppIcons(
+        applyCustomAppLabels(appRepository.appList.value, customAppLabels.value),
+        customAppIcons.value,
+    )
+
+    val appIndex: StateFlow<AppIndex> = combine(
+        labeledApps,
         appRepository.privateSpaceState,
         hiddenAppKeys,
     ) { apps, privateSpace, hidden -> buildAppIndex(apps, privateSpace, hidden) }
@@ -162,7 +191,7 @@ class HomeViewModel internal constructor(
 
     val resolvedFavorites: StateFlow<List<AppInfo>> = combine(
         favorites,
-        appRepository.appList,
+        labeledApps,
     ) { favs, apps ->
         if (favs.isEmpty() || apps.isEmpty()) return@combine emptyList()
         val appsByKey = apps.associateBy { it.appKey }
@@ -207,7 +236,7 @@ class HomeViewModel internal constructor(
         favorites,
         folders,
         allFolderApps,
-        appRepository.appList,
+        labeledApps,
     ) { favs, folderList, fApps, apps ->
         if (apps.isEmpty() && folderList.isEmpty()) emptyList()
         else buildHomeEntries(favs, folderList, fApps, apps)
@@ -222,7 +251,7 @@ class HomeViewModel internal constructor(
 
     val resolvedHomeWidgets: StateFlow<List<ResolvedHomeWidget>> = combine(
         homePrefs,
-        appRepository.appList,
+        labeledApps,
         _widgetRefreshTick,
     ) { prefs, _, _ ->
         val host = widgetHostManager ?: return@combine emptyList()
@@ -242,7 +271,7 @@ class HomeViewModel internal constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val allApps: StateFlow<List<AppInfo>> = appRepository.appList
+    val allApps: StateFlow<List<AppInfo>> = labeledApps
 
     val mediaState: StateFlow<MediaPlaybackState?> = mediaPlaybackMonitor.playbackState
 
@@ -266,7 +295,7 @@ class HomeViewModel internal constructor(
 
     val resolvedQuickChips: StateFlow<List<ResolvedQuickChip>> = combine(
         homePrefs,
-        appRepository.appList,
+        labeledApps,
     ) { prefs, apps ->
         val appsByKey = if (apps.isEmpty()) emptyMap() else apps.associateBy { it.appKey }
         prefs.quickChips.mapNotNull { chip ->
@@ -283,7 +312,7 @@ class HomeViewModel internal constructor(
 
     val searchSuggestions: StateFlow<List<SearchSuggestion>> = combine(
         searchHistoryDao.observeAll(),
-        appRepository.appList,
+        labeledApps,
         hiddenAppKeys,
     ) { history, apps, hidden ->
         if (history.isEmpty() || apps.isEmpty()) return@combine emptyList()
@@ -319,20 +348,36 @@ class HomeViewModel internal constructor(
 
     val filteredApps: StateFlow<List<AppInfo>> = combine(
         _searchQuery,
-        appRepository.appList,
+        labeledApps,
         hiddenAppKeys,
     ) { query, apps, hidden ->
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@combine emptyList()
         val normalized = normalizeAppLabel(trimmed)
         apps.mapNotNull { app ->
+            // A renamed app is still found by its original name.
+            val systemNormalized = if (app.hasCustomLabel) normalizeAppLabel(app.systemLabel) else null
             // Hidden apps only surface on an exact full-name match ("chrome", not "chr").
-            if (app.appKey in hidden && app.normalizedLabel != normalized) return@mapNotNull null
-            val score = scoreAppSearchMatch(
-                appLabel = app.appLabel,
-                normalizedLabel = app.normalizedLabel,
-                rawQuery = trimmed,
-                normalizedQuery = normalized,
+            if (app.appKey in hidden && app.normalizedLabel != normalized && systemNormalized != normalized) {
+                return@mapNotNull null
+            }
+            val score = maxOf(
+                scoreAppSearchMatch(
+                    appLabel = app.appLabel,
+                    normalizedLabel = app.normalizedLabel,
+                    rawQuery = trimmed,
+                    normalizedQuery = normalized,
+                ),
+                if (systemNormalized == null) {
+                    0
+                } else {
+                    scoreAppSearchMatch(
+                        appLabel = app.systemLabel,
+                        normalizedLabel = systemNormalized,
+                        rawQuery = trimmed,
+                        normalizedQuery = normalized,
+                    )
+                },
             )
             if (score > 0) score to app else null
         }
@@ -552,6 +597,26 @@ class HomeViewModel internal constructor(
             .filter { it.isPrivateSpace }
             .mapTo(HashSet()) { it.appKey }
 
+    /** Sets the icon shown for [app]; null restores the icon pack default. */
+    fun setCustomAppIcon(app: AppInfo, override: AppIconOverride?) {
+        // Private Space apps are never persisted to disk.
+        if (app.isPrivateSpace) return
+        viewModelScope.launch(ioDispatcher) {
+            prefsRepository.setCustomAppIcon(app.appKey, override?.id)
+        }
+    }
+
+    /** Renames [app]; a blank name, or the system one, restores the original label. */
+    fun setCustomAppLabel(app: AppInfo, label: String) {
+        // Private Space apps are never persisted to disk.
+        if (app.isPrivateSpace) return
+        val clean = sanitizeCustomAppLabel(label)
+        val stored = clean.takeIf { it.isNotEmpty() && it != app.systemLabel }
+        viewModelScope.launch(ioDispatcher) {
+            prefsRepository.setCustomAppLabel(app.appKey, stored)
+        }
+    }
+
     fun setAppHidden(app: AppInfo, hidden: Boolean) {
         // Private Space apps are never persisted to disk (and have their own lockable section).
         if (app.isPrivateSpace) return
@@ -581,7 +646,7 @@ class HomeViewModel internal constructor(
     }
 
     fun resolveApp(favorite: FavoriteApp): AppInfo? {
-        val apps = appRepository.appList.value
+        val apps = currentApps()
         val favKey = normalizedFavoriteKey(favorite)
         return apps.firstOrNull { it.appKey == favKey }
             ?: if (favorite.userHandleString.isBlank() || favorite.userHandleString == "0") {
@@ -593,7 +658,7 @@ class HomeViewModel internal constructor(
 
     fun resolveAppByKey(appKey: String): AppInfo? {
         if (appKey.isBlank()) return null
-        val apps = appRepository.appList.value
+        val apps = currentApps()
         apps.firstOrNull { it.appKey == appKey }?.let { return it }
         val parts = appKey.split('|', limit = 2)
         val pkg = parts.firstOrNull().orEmpty()

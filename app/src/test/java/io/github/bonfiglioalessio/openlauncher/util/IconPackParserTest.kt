@@ -40,4 +40,22 @@ class IconPackParserTest {
         assertNull(mapping.byPackage["com.empty"])
         assertNull(mapping.byPackage["com.nodrawable"])
     }
+
+    @Test
+    fun `parseDrawableXml lists item drawables and skips categories and blanks`() {
+        val parser = Xml.newPullParser()
+        parser.setInput(
+            StringReader(
+                """
+                <resources>
+                    <category title="Apps" />
+                    <item drawable="whatsapp" />
+                    <item drawable=" spotify " />
+                    <item drawable="" />
+                </resources>
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(listOf("whatsapp", "spotify"), parseDrawableXml(parser))
+    }
 }

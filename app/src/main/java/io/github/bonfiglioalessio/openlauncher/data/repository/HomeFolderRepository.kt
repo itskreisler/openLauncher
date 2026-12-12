@@ -9,6 +9,7 @@ import io.github.bonfiglioalessio.openlauncher.data.model.FavoriteApp
 import io.github.bonfiglioalessio.openlauncher.data.model.FolderApp
 import io.github.bonfiglioalessio.openlauncher.data.model.HomeFolder
 import io.github.bonfiglioalessio.openlauncher.data.model.normalizeFolderName
+import io.github.bonfiglioalessio.openlauncher.data.backup.RestoredFolder
 import io.github.bonfiglioalessio.openlauncher.ui.home.HomeEditDraft
 import io.github.bonfiglioalessio.openlauncher.ui.home.HomeEditEntry
 import javax.inject.Inject
@@ -333,6 +334,25 @@ class HomeFolderRepository @Inject constructor(
             favoriteDao.deleteAll()
             if (newFavorites.isNotEmpty()) {
                 favoriteDao.insertAll(newFavorites)
+            }
+        }
+    }
+
+    /** Replaces the whole Home (favorites and folders) with a restored backup, in one transaction. */
+    suspend fun replaceHomeLayout(
+        favorites: List<FavoriteApp>,
+        folders: List<RestoredFolder>,
+    ) {
+        database.withTransaction {
+            folderDao.deleteAllFolderApps()
+            folderDao.deleteAllFolders()
+            favoriteDao.deleteAll()
+            if (favorites.isNotEmpty()) favoriteDao.insertAll(favorites)
+            for (folder in folders) {
+                val folderId = folderDao.insertFolder(HomeFolder(name = folder.name, position = folder.position))
+                if (folder.apps.isNotEmpty()) {
+                    folderDao.upsertFolderApps(folder.apps.map { it.copy(folderId = folderId) })
+                }
             }
         }
     }

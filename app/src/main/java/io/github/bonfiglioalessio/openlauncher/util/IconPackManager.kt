@@ -27,6 +27,14 @@ class LoadedIconPack(
     private val resources: Resources,
     private val mapping: IconPackMapping,
 ) {
+    /** Every drawable the pack maps to an app, used when it ships no `drawable.xml`. */
+    fun drawableNames(): Collection<String> = mapping.byComponent.values + mapping.byPackage.values
+
+    /** Drawable the pack assigns to [appPackageName], if any; shown first in the icon picker. */
+    fun drawableNameFor(appPackageName: String, activityClassName: String?): String? =
+        activityClassName?.let { mapping.byComponent["$appPackageName/$it"] }
+            ?: mapping.byPackage[appPackageName]
+
     @Suppress("DEPRECATION")
     fun resolveDrawable(
         appPackageName: String,
@@ -44,6 +52,19 @@ class LoadedIconPack(
             resources.getDrawableForDensity(resId, densityDpi, null)
         }.getOrNull()
     }
+}
+
+/** Reads `<item drawable="name"/>` entries from an icon pack's `drawable.xml`. */
+fun parseDrawableXml(parser: XmlPullParser): List<String> {
+    val names = ArrayList<String>()
+    var eventType = parser.eventType
+    while (eventType != XmlPullParser.END_DOCUMENT) {
+        if (eventType == XmlPullParser.START_TAG && parser.name == "item") {
+            parser.getAttributeValue(null, "drawable")?.trim()?.takeIf { it.isNotEmpty() }?.let(names::add)
+        }
+        eventType = parser.next()
+    }
+    return names
 }
 
 fun parseAppFilterXml(parser: XmlPullParser): IconPackMapping {
@@ -105,6 +126,49 @@ object IconPackManager {
             }
         }
         return byPackage.values.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+    }
+
+    /** One drawable of an installed icon pack, by name; null if the pack or the drawable is gone. */
+    @Suppress("DEPRECATION")
+    fun loadPackDrawable(
+        packageManager: PackageManager,
+        packPackage: String,
+        drawableName: String,
+        densityDpi: Int,
+    ): Drawable? {
+        val res = runCatching { packageManager.getResourcesForApplication(packPackage) }.getOrNull()
+            ?: return null
+        val resId = res.getIdentifier(drawableName, "drawable", packPackage)
+        if (resId == 0) return null
+        return runCatching { res.getDrawableForDensity(resId, densityDpi, null) }.getOrNull()
+    }
+
+    /**
+     * Drawable names an icon pack offers, for the icon picker: the pack's `drawable.xml`
+     * (`<item drawable="..."/>`) when present, otherwise every drawable named in `appfilter.xml`.
+     * Sorted and de-duplicated.
+     */
+    suspend fun listPackDrawables(context: Context, packPackage: String): List<String> =
+        withContext(Dispatchers.IO) {
+            val res = runCatching { context.packageManager.getResourcesForApplication(packPackage) }
+                .getOrNull() ?: return@withContext emptyList()
+            val names = runCatching { readDrawableXml(res, packPackage) }.getOrNull().orEmpty()
+                .ifEmpty {
+                    loadIconPack(context, packPackage)?.drawableNames().orEmpty()
+                }
+            names.filter { it.isNotBlank() }.distinct().sorted()
+        }
+
+    @Suppress("DiscouragedApi")
+    private fun readDrawableXml(res: Resources, packPackage: String): List<String> {
+        val xmlResId = res.getIdentifier("drawable", "xml", packPackage)
+        val parser: XmlPullParser = if (xmlResId != 0) {
+            res.getXml(xmlResId)
+        } else {
+            val input = runCatching { res.assets.open("drawable.xml") }.getOrNull() ?: return emptyList()
+            XmlPullParserFactory.newInstance().newPullParser().apply { setInput(input, "UTF-8") }
+        }
+        return parseDrawableXml(parser)
     }
 
     @Suppress("DEPRECATION")

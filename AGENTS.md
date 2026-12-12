@@ -22,6 +22,8 @@ app/src/main/java/io/github/bonfiglioalessio/openlauncher/
 ├── OpenLauncherApp.kt                   # Hilt Application + onTrimMemory hook -> AppIconCache.trimMemory
 ├── di/AppModule.kt                      # Hilt bindings for Room DB (v6), DAOs, DataStore PrefsRepository
 ├── data/
+│   ├── backup/                          # Settings → Backup: versioned JSON (LauncherBackup codec, BackupSetting allow-list,
+│   │                                    #   BackupMapping profile remap personal/work + RestorePlan, LauncherBackupRepository via SAF)
 │   ├── db/
 │   │   ├── OpenLauncherDatabase.kt      # Room DB v6 + MIGRATION_5_6
 │   │   ├── FavoriteDao.kt               # Transactional replaceAll/delete/observe (profile-isolated)
@@ -112,6 +114,7 @@ ANDROID_HOME="$HOME/Library/Android/sdk" \
 9. **Database (Room v6)**: `favorite_apps` has no foreign keys; `search_history` tracks `searchCount` and `lastSearchedAt`. Any schema change requires an explicit `Migration` + Robolectric migration test (pattern: `Migration5To6Test`).
 10. **Security & Permissions**:
     - `MediaNotificationListener` and `NotificationPreviewStore` must store **zero** notifications on disk (no Room/DataStore/file persistence, no `Bitmap`/`PendingIntent` retention) — ephemeral single-line summaries in RAM only.
+    - Backups (`data/backup/`) go through the system file picker only (no storage permission, no network). Never export search history, notifications, widget ids or Private Space apps; a new persisted setting must be added to `BackupSetting.all` (or the app-key settings in `BackupMapping`) or deliberately left out.
     - Never bypass Android permission checks or grant `enabled_notification_listeners` via `adb shell cmd notification allow_listener` or similar; users grant Notification Access in system Settings.
 11. **Device Deployment**: Always check `adb devices -l`, pass `-s <serial>` explicitly, verify `ro.product.model`, and never run `adb uninstall` automatically on signature mismatch.
 12. **No Proprietary Assets**: Never read, inspect, or copy code/assets from third-party APK dumps.

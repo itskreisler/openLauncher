@@ -11,6 +11,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.bonfiglioalessio.openlauncher.data.model.DEFAULT_QUICK_CHIPS
+import io.github.bonfiglioalessio.openlauncher.data.model.decodeAppKeyValues
+import io.github.bonfiglioalessio.openlauncher.data.model.decodeCustomAppLabels
+import io.github.bonfiglioalessio.openlauncher.data.model.encodeAppKeyValues
+import io.github.bonfiglioalessio.openlauncher.data.model.encodeCustomAppLabels
+import io.github.bonfiglioalessio.openlauncher.data.model.sanitizeCustomAppLabel
 import io.github.bonfiglioalessio.openlauncher.data.model.MAX_HOME_WIDGETS
 import io.github.bonfiglioalessio.openlauncher.data.model.QuickChip
 import io.github.bonfiglioalessio.openlauncher.data.model.StoredHomeWidget
@@ -28,6 +33,7 @@ import io.github.bonfiglioalessio.openlauncher.util.WebSearchEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -95,6 +101,10 @@ class PrefsRepository internal constructor(
         val SWIPE_LEFT_ACTION = stringPreferencesKey("swipe_left_action")
         /** `AppInfo.appKey`s (`package|userSerial`) the user hid from the drawer. */
         val HIDDEN_APP_KEYS = stringSetPreferencesKey("hidden_app_keys")
+        /** Names the user gave apps, as `appKey` + separator + label entries. */
+        val CUSTOM_APP_LABELS = stringSetPreferencesKey("custom_app_labels")
+        /** Icons the user picked, as `appKey` + separator + `AppIconOverride.id` entries. */
+        val CUSTOM_APP_ICONS = stringSetPreferencesKey("custom_app_icons")
         val SHOW_HOME_WIDGETS = booleanPreferencesKey("show_home_widgets")
         val SHOW_QUICK_CHIPS = booleanPreferencesKey("show_quick_chips")
         val QUICK_CHIPS_RAW = stringPreferencesKey("quick_chips_raw")
@@ -108,6 +118,16 @@ class PrefsRepository internal constructor(
     /** Apps hidden from the drawer (A–Z, Work, recent installs); search shows them only on an exact full-name match. */
     val hiddenAppKeys: Flow<Set<String>> = dataStore.data
         .map { it[HIDDEN_APP_KEYS] ?: emptySet() }
+        .distinctUntilChanged()
+
+    /** `appKey -> name` for apps the user renamed. */
+    val customAppLabels: Flow<Map<String, String>> = dataStore.data
+        .map { decodeCustomAppLabels(it[CUSTOM_APP_LABELS] ?: emptySet()) }
+        .distinctUntilChanged()
+
+    /** `appKey -> AppIconOverride.id` for apps with a picked icon. */
+    val customAppIcons: Flow<Map<String, String>> = dataStore.data
+        .map { decodeAppKeyValues(it[CUSTOM_APP_ICONS] ?: emptySet()) }
         .distinctUntilChanged()
 
     val themeMode: Flow<ThemeMode> = dataStore.data
@@ -277,6 +297,35 @@ class PrefsRepository internal constructor(
         }
     }
 
+    /** Saves [label] as the name of [appKey]; a blank label restores the system name. */
+    suspend fun setCustomAppLabel(appKey: String, label: String?) {
+        if (appKey.isBlank()) return
+        val clean = label?.let(::sanitizeCustomAppLabel).orEmpty()
+        dataStore.edit { prefs ->
+            val current = decodeCustomAppLabels(prefs[CUSTOM_APP_LABELS] ?: emptySet())
+            val updated = if (clean.isEmpty()) current - appKey else current + (appKey to clean)
+            if (updated.isEmpty()) {
+                prefs.remove(CUSTOM_APP_LABELS)
+            } else {
+                prefs[CUSTOM_APP_LABELS] = encodeCustomAppLabels(updated)
+            }
+        }
+    }
+
+    /** Saves the icon picked for [appKey]; null goes back to the icon pack default. */
+    suspend fun setCustomAppIcon(appKey: String, overrideId: String?) {
+        if (appKey.isBlank()) return
+        dataStore.edit { prefs ->
+            val current = decodeAppKeyValues(prefs[CUSTOM_APP_ICONS] ?: emptySet())
+            val updated = if (overrideId.isNullOrBlank()) current - appKey else current + (appKey to overrideId)
+            if (updated.isEmpty()) {
+                prefs.remove(CUSTOM_APP_ICONS)
+            } else {
+                prefs[CUSTOM_APP_ICONS] = encodeAppKeyValues(updated)
+            }
+        }
+    }
+
     suspend fun setShowHomeWidgets(show: Boolean) {
         dataStore.edit { it[SHOW_HOME_WIDGETS] = show }
     }
@@ -347,5 +396,25 @@ class PrefsRepository internal constructor(
 
     suspend fun setWidgetMonochromeTheme(enabled: Boolean) {
         dataStore.edit { it[WIDGET_MONOCHROME_THEME] = enabled }
+    }
+
+    /** The stored values as they are now, for a backup. */
+    suspend fun snapshot(): Preferences = dataStore.data.first()
+
+    /**
+     * Restores a backup in one edit: every key in [ownedKeys] is cleared, then [values] are written,
+     * so settings the backup does not set go back to their defaults.
+     */
+    suspend fun replaceValues(
+        ownedKeys: Collection<Preferences.Key<*>>,
+        values: Map<Preferences.Key<*>, Any>,
+    ) {
+        dataStore.edit { prefs ->
+            ownedKeys.forEach { prefs -= it }
+            values.forEach { (key, value) ->
+                @Suppress("UNCHECKED_CAST")
+                prefs[key as Preferences.Key<Any>] = value
+            }
+        }
     }
 }

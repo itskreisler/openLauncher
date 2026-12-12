@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.os.UserHandle
 import android.os.UserManager
 import androidx.core.content.ContextCompat
+import io.github.bonfiglioalessio.openlauncher.data.backup.ProfileSerials
 import io.github.bonfiglioalessio.openlauncher.data.db.FavoriteDao
 import io.github.bonfiglioalessio.openlauncher.data.db.FolderDao
 import io.github.bonfiglioalessio.openlauncher.data.db.SearchHistoryDao
@@ -394,6 +395,15 @@ class AppRepository @Inject constructor(
 
     fun serialForUser(userHandle: UserHandle): Long =
         userManager.getSerialNumberForUser(userHandle)
+
+    /** Serials of this user's personal profile and of its Work profile, if there is one. */
+    fun profileSerials(): ProfileSerials = ProfileSerials(
+        personal = serialForUser(Process.myUserHandle()),
+        work = currentProfiles()
+            .firstOrNull { it != Process.myUserHandle() && profileKind(it) == ProfileKind.WORK }
+            ?.let(::serialForUser)
+            ?.takeIf { it >= 0L },
+    )
 
     fun pausedProfileSerials(): Set<Long> {
         val paused = HashSet<Long>()

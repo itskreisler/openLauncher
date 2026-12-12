@@ -78,6 +78,16 @@ release-all:
     @echo "Release APK: app/build/outputs/apk/release/app-release.apk"
     @echo "Release AAB: app/build/outputs/bundle/release/app-release.aab"
 
+# Print GitHub release notes for a tag (CHANGELOG section + Contributors from merged PRs)
+# Usage: just release-notes v1.4.0
+release-notes tag:
+    scripts/release-notes.sh {{ tag }}
+
+# Replace the notes of an existing GitHub release with the generated ones
+# Usage: just release-notes-publish v1.4.0
+release-notes-publish tag:
+    scripts/release-notes.sh {{ tag }} | gh release edit {{ tag }} --notes-file -
+
 # Bump versionName to the given value and auto-increment versionCode
 # Usage: just bump 1.8.5
 bump version:

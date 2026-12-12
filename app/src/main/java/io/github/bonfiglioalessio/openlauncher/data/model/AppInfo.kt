@@ -133,7 +133,13 @@ data class AppInfo(
     val isProfilePaused: Boolean = false,
     /** Belongs to the Android 15+ Private Space: never persisted (favorites, search history, recents). */
     val isPrivateSpace: Boolean = false,
+    /** Label reported by the system; differs from [appLabel] when the user renamed the app. */
+    val systemLabel: String = appLabel,
+    /** Icon the user picked (`AppIconOverride.id`), or null for the icon pack default. */
+    val iconOverrideId: String? = null,
 ) : Comparable<AppInfo> {
+    val hasCustomLabel: Boolean get() = appLabel != systemLabel
+
     val appKey: String get() = "$packageName|$userSerialNumber"
 
     override fun compareTo(other: AppInfo): Int =
